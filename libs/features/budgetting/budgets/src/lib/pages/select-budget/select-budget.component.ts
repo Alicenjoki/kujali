@@ -1,8 +1,8 @@
-import { Component, OnInit, ViewChild } from '@angular/core';
+import { Component, inject, signal, computed, effect } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { MatDialog } from '@angular/material/dialog';
 
 import { cloneDeep as ___cloneDeep, flatMap as __flatMap } from 'lodash';
-import { Observable, combineLatest, map, tap } from 'rxjs';
 
 import { Logger } from '@iote/bricks-angular';
 
@@ -12,7 +12,6 @@ import { BudgetsStore, OrgBudgetsStore } from '@app/state/finance/budgetting/bud
 
 import { CreateBudgetModalComponent } from '../../components/create-budget-modal/create-budget-modal.component';
 
-
 @Component({
   selector: 'app-select-budget',
   templateUrl: './select-budget.component.html',
@@ -20,35 +19,40 @@ import { CreateBudgetModalComponent } from '../../components/create-budget-modal
               '../../components/budget-view-styles.scss'],
 })
 /** List of all active budgets on the system. */
-export class SelectBudgetPageComponent implements OnInit
+export class SelectBudgetPageComponent
 {
   /** Overview which contains all budgets of an organisation */
-  overview$!: Observable<OrgBudgetsOverview>;
-  sharedBudgets$: Observable<any[]>;
+  overview = toSignal(inject(OrgBudgetsStore).get(), { initialValue: {} as OrgBudgetsOverview });
+  sharedBudgets = toSignal(inject(BudgetsStore).get(), { initialValue: [] });
 
   showFilter = false;
 
   // budgetsLoaded: boolean = false;
 
-  allBudgets$: Observable<{overview: BudgetRecord[], budgets: any[]}>;
+  allBudgets = toSignal(
+    computed(() => {
+      const overview = this.overview();
+      const budgets = this.sharedBudgets();
+      return {
+        overview: __flatMap(overview),
+        budgets: __flatMap(budgets).map((budget: any) => {
+          budget['endYear'] = budget.startYear + budget.duration - 1;
+          return budget;
+        })
+      };
+    }),
+    { initialValue: { overview: [], budgets: [] } }
+  );
 
-  constructor(private _orgBudgets$$: OrgBudgetsStore,
-              private _budgets$$: BudgetsStore,
-              private _dialog: MatDialog,
-              private _logger: Logger) 
-  { }
+  private _dialog = inject(MatDialog);
+  private _logger = inject(Logger);
+  private _budgets$$ = inject(BudgetsStore);
 
-  ngOnInit() {
-    this.overview$ = this._orgBudgets$$.get();
-    this.sharedBudgets$ = this._budgets$$.get();
-
-    this.allBudgets$ = combineLatest([this.overview$, this._budgets$$.get()])
-                      .pipe(map(([overview, budgets]) => {return {overview: __flatMap(overview), budgets: __flatMap(budgets)}}),
-                            map((overview) => {
-                              const trBudgets = overview.budgets.map((budget: any) => {budget['endYear'] = budget.startYear + budget.duration - 1; return budget;})
-                              // this.budgetsLoaded = true;
-                              return {overview: overview.overview, budgets: trBudgets}
-                            }));
+  constructor() {
+    // Declarative side effect: log whenever summary changes
+    effect(() => {
+      this._logger.log(() => `Total budgets: ${this.allBudgets().budgets.length}`);
+    });
   }
 
   applyFilter(event: Event) {
